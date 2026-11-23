@@ -1,0 +1,209 @@
+name: INVOICE_RISK_SV
+description: >-
+  Accounts Payable invoice payment risk model for the Office of the CFO. One row per vendor invoice
+  with approval, PO match, payment schedule, vendor tier and rule-based risk score.
+  Risk rules: Days_Pending > 7 (+30), Due_In_Days <= 3 (+25), Amount_USD > 250000 (+20),
+  PO Mismatch (+40), Status On Hold (+30). Levels: Low 0-39, Medium 40-79, High 80+.
+  Exposure means open (unpaid) invoice amount unless stated otherwise.
+custom_instructions: >-
+  Unless the user asks about paid or all invoices, filter to open invoices (is_open = TRUE).
+  "Executive escalation", "escalate" or "high-risk invoices" means open invoices with risk_level = 'High'.
+  For root causes, drivers or reasons, do NOT group by root_cause (it is a combined string); instead count and
+  sum amount for each flag separately (flag_approval_delay, flag_po_mismatch, flag_high_value, flag_due_soon,
+  flag_on_hold) and union the results, ordered by invoice count.
+  "Due in the next 72 hours" or "due soon" means due_in_days between 0 and 3.
+tables:
+  - name: INVOICES
+    description: Vendor invoices requiring review and payment, with computed payment risk.
+    base_table:
+      database: CFO_AGENTIC_DM
+      schema: GOLD
+      table: INVOICE_RISK_SCORED_VW
+    primary_key:
+      columns: [INVOICE_ID]
+    dimensions:
+      - name: INVOICE_ID
+        expr: INVOICE_ID
+        data_type: VARCHAR
+        description: Unique invoice identifier, e.g. INV1005.
+        unique: true
+      - name: VENDOR_NAME
+        expr: VENDOR_NAME
+        data_type: VARCHAR
+        synonyms: [vendor, supplier]
+        description: Vendor that issued the invoice.
+      - name: VENDOR_RISK_TIER
+        expr: VENDOR_RISK_TIER
+        data_type: VARCHAR
+        description: Vendor risk tier from the vendor master (Low, Medium, High).
+        sample_values: [Low, Medium, High]
+      - name: STATUS
+        expr: STATUS
+        data_type: VARCHAR
+        synonyms: [invoice status]
+        description: Invoice status.
+        sample_values: [Pending Approval, Approved, On Hold, Paid]
+      - name: IS_OPEN
+        expr: IS_OPEN
+        data_type: BOOLEAN
+        description: TRUE when the invoice is not yet paid (status other than Paid).
+      - name: APPROVER
+        expr: APPROVER
+        data_type: VARCHAR
+        description: Person responsible for approving the invoice.
+      - name: APPROVAL_STATUS
+        expr: APPROVAL_STATUS
+        data_type: VARCHAR
+        sample_values: [Pending, Approved]
+      - name: PO_NUMBER
+        expr: PO_NUMBER
+        data_type: VARCHAR
+      - name: MATCH_STATUS
+        expr: MATCH_STATUS
+        data_type: VARCHAR
+        synonyms: [PO match, three way match]
+        description: Whether the invoice amount matches the purchase order.
+        sample_values: [Match, Mismatch]
+      - name: RISK_LEVEL
+        expr: RISK_LEVEL
+        data_type: VARCHAR
+        description: Risk classification derived from risk score. High = 80+, Medium = 40-79, Low = 0-39.
+        sample_values: [High, Medium, Low]
+      - name: ROOT_CAUSE
+        expr: ROOT_CAUSE
+        data_type: VARCHAR
+        synonyms: [risk driver, reason]
+        description: Semicolon-separated list of the risk rules triggered; primary reason the invoice is risky.
+      - name: RECOMMENDED_ACTION
+        expr: RECOMMENDED_ACTION
+        data_type: VARCHAR
+        description: Suggested remediation activity.
+      - name: DUE_BUCKET
+        expr: DUE_BUCKET
+        data_type: VARCHAR
+        sample_values: [Overdue, 0-3 days, 4-7 days, 8-30 days, 30+ days]
+      - name: FLAG_APPROVAL_DELAY
+        expr: FLAG_APPROVAL_DELAY
+        data_type: BOOLEAN
+        description: Approval pending more than 7 days.
+      - name: FLAG_DUE_SOON
+        expr: FLAG_DUE_SOON
+        data_type: BOOLEAN
+        description: Payment due in 3 days or less (next 72 hours).
+      - name: FLAG_HIGH_VALUE
+        expr: FLAG_HIGH_VALUE
+        data_type: BOOLEAN
+        description: Invoice amount above 250,000 USD.
+      - name: FLAG_PO_MISMATCH
+        expr: FLAG_PO_MISMATCH
+        data_type: BOOLEAN
+      - name: FLAG_ON_HOLD
+        expr: FLAG_ON_HOLD
+        data_type: BOOLEAN
+    time_dimensions:
+      - name: INVOICE_DATE
+        expr: INVOICE_DATE
+        data_type: DATE
+      - name: DUE_DATE
+        expr: DUE_DATE
+        data_type: DATE
+      - name: SCHEDULED_PAYMENT_DATE
+        expr: SCHEDULED_PAYMENT_DATE
+        data_type: DATE
+    facts:
+      - name: AMOUNT_USD
+        expr: AMOUNT_USD
+        data_type: NUMBER
+        description: Invoice amount in USD.
+      - name: RISK_SCORE
+        expr: RISK_SCORE
+        data_type: NUMBER
+        description: Calculated payment risk score (sum of triggered rule points).
+      - name: DAYS_PENDING
+        expr: DAYS_PENDING
+        data_type: NUMBER
+        description: Days the invoice has been waiting for approval.
+      - name: DUE_IN_DAYS
+        expr: DUE_IN_DAYS
+        data_type: NUMBER
+        description: Days until payment is due.
+      - name: PO_AMOUNT
+        expr: PO_AMOUNT
+        data_type: NUMBER
+      - name: PO_VARIANCE_USD
+        expr: PO_VARIANCE_USD
+        data_type: NUMBER
+        description: Invoice amount minus PO amount.
+    metrics:
+      - name: INVOICE_COUNT
+        expr: COUNT(INVOICE_ID)
+        description: Number of invoices.
+      - name: TOTAL_AMOUNT_USD
+        expr: SUM(AMOUNT_USD)
+        description: Total invoice amount, including paid invoices.
+      - name: OPEN_EXPOSURE_USD
+        expr: SUM(IFF(IS_OPEN, AMOUNT_USD, 0))
+        synonyms: [exposure, cash exposed, open exposure]
+        description: Total amount of open (unpaid) invoices. Default meaning of financial exposure.
+      - name: HIGH_RISK_EXPOSURE_USD
+        expr: SUM(IFF(IS_OPEN AND RISK_LEVEL = 'High', AMOUNT_USD, 0))
+        description: Open amount on High risk invoices.
+      - name: HIGH_RISK_INVOICE_COUNT
+        expr: COUNT_IF(IS_OPEN AND RISK_LEVEL = 'High')
+        description: Number of open High risk invoices.
+      - name: AVG_DAYS_PENDING
+        expr: AVG(DAYS_PENDING)
+      - name: AVG_RISK_SCORE
+        expr: AVG(RISK_SCORE)
+      - name: PO_MISMATCH_PCT
+        expr: 100 * COUNT_IF(MATCH_STATUS = 'Mismatch') / NULLIF(COUNT(INVOICE_ID), 0)
+        description: Percentage of invoices with a PO mismatch.
+verified_queries:
+  - name: high_risk_exposure
+    question: How much cash is exposed to high-risk invoices?
+    use_as_onboarding_question: true
+    sql: |
+      SELECT SUM(amount_usd) AS high_risk_exposure_usd, COUNT(*) AS invoices
+      FROM __invoices WHERE is_open AND risk_level = 'High'
+  - name: vendor_risk
+    question: Which vendors contribute the most payment risk?
+    use_as_onboarding_question: true
+    sql: |
+      SELECT vendor_name, SUM(amount_usd) AS high_risk_exposure_usd, COUNT(*) AS high_risk_invoices
+      FROM __invoices WHERE is_open AND risk_level = 'High'
+      GROUP BY vendor_name ORDER BY high_risk_exposure_usd DESC
+  - name: escalation
+    question: Which invoices need executive escalation?
+    use_as_onboarding_question: true
+    sql: |
+      SELECT invoice_id, vendor_name, amount_usd, risk_score, root_cause, due_in_days, approver
+      FROM __invoices WHERE is_open AND risk_level = 'High'
+      ORDER BY risk_score DESC, amount_usd DESC
+  - name: root_causes
+    question: What are the top root causes of payment risk?
+    sql: |
+      SELECT 'Approval Delay' AS driver, COUNT_IF(flag_approval_delay) AS invoices, SUM(IFF(flag_approval_delay, amount_usd, 0)) AS exposure_usd FROM __invoices WHERE is_open
+      UNION ALL SELECT 'PO Mismatch', COUNT_IF(flag_po_mismatch), SUM(IFF(flag_po_mismatch, amount_usd, 0)) FROM __invoices WHERE is_open
+      UNION ALL SELECT 'High Value Invoice', COUNT_IF(flag_high_value), SUM(IFF(flag_high_value, amount_usd, 0)) FROM __invoices WHERE is_open
+      UNION ALL SELECT 'Payment Due Soon', COUNT_IF(flag_due_soon), SUM(IFF(flag_due_soon, amount_usd, 0)) FROM __invoices WHERE is_open
+      UNION ALL SELECT 'Invoice On Hold', COUNT_IF(flag_on_hold), SUM(IFF(flag_on_hold, amount_usd, 0)) FROM __invoices WHERE is_open
+      ORDER BY invoices DESC
+  - name: exposure_by_level
+    question: What is the total financial exposure by risk level?
+    sql: |
+      SELECT risk_level, SUM(amount_usd) AS open_exposure_usd, COUNT(*) AS invoices
+      FROM __invoices WHERE is_open GROUP BY risk_level ORDER BY open_exposure_usd DESC
+  - name: due_72h
+    question: Show invoices due in the next 72 hours.
+    sql: |
+      SELECT invoice_id, vendor_name, amount_usd, due_in_days, risk_level, root_cause
+      FROM __invoices WHERE is_open AND due_in_days BETWEEN 0 AND 3 ORDER BY due_in_days, amount_usd DESC
+  - name: approver_delays
+    question: Which approvers have the most approval delays?
+    sql: |
+      SELECT approver, COUNT_IF(flag_approval_delay) AS delayed_invoices, AVG(days_pending) AS avg_days_pending
+      FROM __invoices WHERE is_open GROUP BY approver ORDER BY delayed_invoices DESC
+  - name: po_mismatch_pct
+    question: What percentage of invoices contain PO mismatches?
+    sql: |
+      SELECT 100 * COUNT_IF(match_status = 'Mismatch') / COUNT(*) AS po_mismatch_pct FROM __invoices

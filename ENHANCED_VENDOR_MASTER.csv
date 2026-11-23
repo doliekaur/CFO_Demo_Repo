@@ -1,0 +1,21 @@
+Vendor_ID,Vendor_Name,Vendor_Risk_Tier
+V001,Microsoft,Medium
+V002,Deloitte,Low
+V003,AWS,Medium
+V004,Salesforce,High
+V005,Accenture,Low
+V006,Snowflake,Low
+V007,Oracle,High
+V008,Workday,Low
+V009,SAP,Medium
+V010,ServiceNow,High
+V011,IBM,Low
+V012,Infosys,High
+V013,TCS,Low
+V014,Cognizant,Low
+V015,Wipro,Low
+V016,HCL,Medium
+V017,Adobe,Medium
+V018,GitHub,Low
+V019,Databricks,Low
+V020,Google Cloud,Low

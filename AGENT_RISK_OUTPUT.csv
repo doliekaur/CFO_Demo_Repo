@@ -1,0 +1,101 @@
+Invoice_ID,Risk_Score,Risk_Level,Root_Cause,Recommended_Action
+INV1001,70,Medium,Approval Delay; PO Mismatch,Review within 48 hours
+INV1002,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1003,45,Medium,Payment Due Soon; High Value Invoice,Review within 48 hours
+INV1004,20,Low,High Value Invoice,Monitor
+INV1005,20,Low,High Value Invoice,Monitor
+INV1006,0,Low,None,Monitor
+INV1007,30,Low,Approval Delay,Monitor
+INV1008,85,High,Payment Due Soon; High Value Invoice; PO Mismatch,Escalate to Finance Director and resolve immediately
+INV1009,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1010,30,Low,Approval Delay,Monitor
+INV1011,30,Low,Approval Delay,Monitor
+INV1012,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1013,30,Low,Approval Delay,Monitor
+INV1014,25,Low,Payment Due Soon,Monitor
+INV1015,90,High,Approval Delay; High Value Invoice; PO Mismatch,Escalate to Finance Director and resolve immediately
+INV1016,30,Low,Approval Delay,Monitor
+INV1017,50,Medium,High Value Invoice; Invoice On Hold,Review within 48 hours
+INV1018,75,Medium,Approval Delay; Payment Due Soon; High Value Invoice,Review within 48 hours
+INV1019,120,High,Approval Delay; High Value Invoice; PO Mismatch; Invoice On Hold,Escalate to Finance Director and resolve immediately
+INV1020,90,High,Approval Delay; High Value Invoice; PO Mismatch,Escalate to Finance Director and resolve immediately
+INV1021,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1022,25,Low,Payment Due Soon,Monitor
+INV1023,30,Low,Invoice On Hold,Monitor
+INV1024,0,Low,None,Monitor
+INV1025,0,Low,None,Monitor
+INV1026,30,Low,Approval Delay,Monitor
+INV1027,0,Low,None,Monitor
+INV1028,0,Low,None,Monitor
+INV1029,30,Low,Approval Delay,Monitor
+INV1030,20,Low,High Value Invoice,Monitor
+INV1031,20,Low,High Value Invoice,Monitor
+INV1032,85,High,Payment Due Soon; High Value Invoice; PO Mismatch,Escalate to Finance Director and resolve immediately
+INV1033,30,Low,Approval Delay,Monitor
+INV1034,20,Low,High Value Invoice,Monitor
+INV1035,70,Medium,Approval Delay; PO Mismatch,Review within 48 hours
+INV1036,0,Low,None,Monitor
+INV1037,70,Medium,Approval Delay; PO Mismatch,Review within 48 hours
+INV1038,20,Low,High Value Invoice,Monitor
+INV1039,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1040,90,High,Approval Delay; High Value Invoice; PO Mismatch,Escalate to Finance Director and resolve immediately
+INV1041,40,Medium,PO Mismatch,Review within 48 hours
+INV1042,45,Medium,Payment Due Soon; High Value Invoice,Review within 48 hours
+INV1043,90,High,Approval Delay; High Value Invoice; PO Mismatch,Escalate to Finance Director and resolve immediately
+INV1044,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1045,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1046,0,Low,None,Monitor
+INV1047,0,Low,None,Monitor
+INV1048,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1049,40,Medium,PO Mismatch,Review within 48 hours
+INV1050,30,Low,Approval Delay,Monitor
+INV1051,90,High,Approval Delay; High Value Invoice; PO Mismatch,Escalate to Finance Director and resolve immediately
+INV1052,70,Medium,Approval Delay; PO Mismatch,Review within 48 hours
+INV1053,30,Low,Approval Delay,Monitor
+INV1054,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1055,105,High,Approval Delay; Payment Due Soon; High Value Invoice; Invoice On Hold,Escalate to Finance Director and resolve immediately
+INV1056,75,Medium,Approval Delay; Payment Due Soon; High Value Invoice,Review within 48 hours
+INV1057,20,Low,High Value Invoice,Monitor
+INV1058,55,Medium,Approval Delay; Payment Due Soon,Review within 48 hours
+INV1059,20,Low,High Value Invoice,Monitor
+INV1060,40,Medium,PO Mismatch,Review within 48 hours
+INV1061,20,Low,High Value Invoice,Monitor
+INV1062,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1063,20,Low,High Value Invoice,Monitor
+INV1064,60,Medium,High Value Invoice; PO Mismatch,Review within 48 hours
+INV1065,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1066,55,Medium,Approval Delay; Payment Due Soon,Review within 48 hours
+INV1067,30,Low,Invoice On Hold,Monitor
+INV1068,80,High,Approval Delay; High Value Invoice; Invoice On Hold,Escalate to Finance Director and resolve immediately
+INV1069,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1070,95,High,Approval Delay; Payment Due Soon; PO Mismatch,Escalate to Finance Director and resolve immediately
+INV1071,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1072,90,High,Approval Delay; High Value Invoice; PO Mismatch,Escalate to Finance Director and resolve immediately
+INV1073,20,Low,High Value Invoice,Monitor
+INV1074,20,Low,High Value Invoice,Monitor
+INV1075,60,Medium,High Value Invoice; PO Mismatch,Review within 48 hours
+INV1076,30,Low,Approval Delay,Monitor
+INV1077,30,Low,Approval Delay,Monitor
+INV1078,30,Low,Approval Delay,Monitor
+INV1079,45,Medium,Payment Due Soon; High Value Invoice,Review within 48 hours
+INV1080,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1081,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1082,25,Low,Payment Due Soon,Monitor
+INV1083,95,High,Approval Delay; Payment Due Soon; PO Mismatch,Escalate to Finance Director and resolve immediately
+INV1084,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1085,60,Medium,High Value Invoice; PO Mismatch,Review within 48 hours
+INV1086,75,Medium,Approval Delay; Payment Due Soon; High Value Invoice,Review within 48 hours
+INV1087,40,Medium,PO Mismatch,Review within 48 hours
+INV1088,70,Medium,Approval Delay; PO Mismatch,Review within 48 hours
+INV1089,65,Medium,Payment Due Soon; PO Mismatch,Review within 48 hours
+INV1090,20,Low,High Value Invoice,Monitor
+INV1091,25,Low,Payment Due Soon,Monitor
+INV1092,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1093,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1094,0,Low,None,Monitor
+INV1095,55,Medium,Payment Due Soon; Invoice On Hold,Review within 48 hours
+INV1096,0,Low,None,Monitor
+INV1097,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1098,50,Medium,Approval Delay; High Value Invoice,Review within 48 hours
+INV1099,0,Low,None,Monitor
+INV1100,0,Low,None,Monitor
