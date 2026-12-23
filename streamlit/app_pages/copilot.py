@@ -1,11 +1,16 @@
 import streamlit as st
 
-from common import parse_agent_response, run_agent
+from common import page_header, parse_agent_response, run_agent
 
-st.title("AI copilot")
-st.caption(
-    "Multi-agent CFO copilot: the orchestrator routes to Detector, Analyst, Advisor and Summary agents "
-    "(Monitor, Detect, Explain, Recommend, Summarize)."
+page_header(
+    "Intelligence · Cortex agents",
+    "AI copilot",
+    "Ask in plain English. The orchestrator routes to Detector, Analyst, Advisor, Escalation and Summary agents.",
+)
+st.markdown(
+    ":blue-badge[:material/radar: Monitor] :blue-badge[:material/search: Detect] "
+    ":blue-badge[:material/psychology: Explain] :blue-badge[:material/lightbulb: Recommend] "
+    ":blue-badge[:material/summarize: Summarize]"
 )
 
 if "messages" not in st.session_state:
@@ -20,7 +25,7 @@ SAMPLES = [
 
 with st.container(horizontal=True):
     for i, q in enumerate(SAMPLES):
-        if st.button(q, key=f"sample_{i}"):
+        if st.button(q, key=f"sample_{i}", icon=":material/auto_awesome:"):
             st.session_state.pending = q
     if st.button("Clear chat", icon=":material/delete:", key="clear"):
         st.session_state.messages = []
@@ -29,7 +34,7 @@ for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
         if msg.get("routes"):
-            with st.expander("Agents used"):
+            with st.expander("Agents used", icon=":material/hub:"):
                 for r in msg["routes"]:
                     st.write(r)
 

@@ -1,4 +1,5 @@
--- 03_tools.sql : specialist tools for Detector / Analyst / Advisor / Summary agents
+-- 05_tools.sql : specialist tools for Detector / Analyst / Advisor / Summary agents
+-- Tools read GOLD.INVOICE_RISK_SCORED_VW (FACT_INVOICE_RISK joined to DIM_VENDOR) and write GOLD output tables.
 USE ROLE SYSADMIN_CHILD;
 USE SCHEMA CFO_AGENTIC_DM.AGENTS;
 
@@ -11,6 +12,11 @@ CREATE TABLE IF NOT EXISTS CFO_AGENTIC_DM.GOLD.CFO_DAILY_BRIEFING (
   BRIEFING_DATE DATE, GENERATED_AT TIMESTAMP_LTZ, HIGH_RISK_INVOICES NUMBER,
   HIGH_RISK_EXPOSURE_USD NUMBER(16,2), OPEN_EXPOSURE_USD NUMBER(16,2),
   DUE_3D_INVOICES NUMBER, APPROVAL_BOTTLENECKS NUMBER, TOP_DRIVERS VARCHAR, BRIEFING_TEXT VARCHAR);
+
+CREATE TABLE IF NOT EXISTS CFO_AGENTIC_DM.GOLD.APPROVAL_ESCALATIONS (
+  ESCALATION_DATE DATE, ESCALATED_AT TIMESTAMP_LTZ, INVOICE_ID VARCHAR, VENDOR_NAME VARCHAR, AMOUNT_USD NUMBER(14,2),
+  APPROVER VARCHAR, DAYS_PENDING NUMBER, DUE_IN_DAYS NUMBER, RISK_SCORE NUMBER, RISK_LEVEL VARCHAR,
+  ESCALATION_LEVEL VARCHAR, ESCALATE_TO VARCHAR, ESCALATION_REASON VARCHAR, STATUS VARCHAR);
 
 -- Detector: rebuild the high-risk queue (open invoices with score >= 80 OR due <= 3 days OR pending > 7 days)
 CREATE OR REPLACE PROCEDURE CFO_AGENTIC_DM.AGENTS.DETECT_HIGH_RISK_QUEUE()
@@ -131,5 +137,53 @@ BEGIN
          :kpis:open_exposure_usd::NUMBER(16,2), :kpis:due_3d_invoices::NUMBER, :kpis:approval_bottlenecks::NUMBER,
          TO_VARCHAR(:kpis:top_drivers), :narrative;
   RETURN narrative;
+END;
+$$;
+
+-- Escalation: escalate delayed approvals (pending > 7 days) on open invoices; idempotent per invoice per day.
+-- P_INVOICE_ID = 'ALL' escalates every delayed approval in GOLD.HIGH_RISK_QUEUE (run after Detector).
+-- Tiers: L3 CFO = High risk and (> $250K or due/overdue); L2 Finance Director = High risk or due <= 3 days; else L1 delegate.
+CREATE OR REPLACE PROCEDURE CFO_AGENTIC_DM.AGENTS.ESCALATE_APPROVALS(P_INVOICE_ID VARCHAR)
+RETURNS VARCHAR LANGUAGE SQL EXECUTE AS OWNER
+AS $$
+DECLARE
+  result VARCHAR;
+  target VARCHAR DEFAULT UPPER(TRIM(:P_INVOICE_ID));
+BEGIN
+  MERGE INTO CFO_AGENTIC_DM.GOLD.APPROVAL_ESCALATIONS t
+  USING (
+    SELECT S.*,
+      CASE WHEN S.RISK_LEVEL = 'High' AND (S.AMOUNT_USD > 250000 OR S.DUE_IN_DAYS <= 0) THEN 'L3'
+           WHEN S.RISK_LEVEL = 'High' OR S.DUE_IN_DAYS <= 3 THEN 'L2' ELSE 'L1' END AS LVL
+    FROM CFO_AGENTIC_DM.GOLD.INVOICE_RISK_SCORED_VW S
+    WHERE S.IS_OPEN AND S.APPROVAL_STATUS = 'Pending' AND S.FLAG_APPROVAL_DELAY
+      AND ((:target = 'ALL' AND S.INVOICE_ID IN (SELECT INVOICE_ID FROM CFO_AGENTIC_DM.GOLD.HIGH_RISK_QUEUE))
+           OR S.INVOICE_ID = :target)
+  ) s
+  ON t.INVOICE_ID = s.INVOICE_ID AND t.ESCALATION_DATE = CURRENT_DATE()
+  WHEN MATCHED THEN UPDATE SET
+    t.ESCALATED_AT = CURRENT_TIMESTAMP(), t.DAYS_PENDING = s.DAYS_PENDING, t.DUE_IN_DAYS = s.DUE_IN_DAYS,
+    t.RISK_SCORE = s.RISK_SCORE, t.RISK_LEVEL = s.RISK_LEVEL, t.ESCALATION_LEVEL = s.LVL,
+    t.ESCALATE_TO = DECODE(s.LVL, 'L3', 'CFO', 'L2', 'Finance Director', 'Delegate of ' || s.APPROVER)
+  WHEN NOT MATCHED THEN INSERT VALUES (
+    CURRENT_DATE(), CURRENT_TIMESTAMP(), s.INVOICE_ID, s.VENDOR_NAME, s.AMOUNT_USD, s.APPROVER, s.DAYS_PENDING,
+    s.DUE_IN_DAYS, s.RISK_SCORE, s.RISK_LEVEL, s.LVL,
+    DECODE(s.LVL, 'L3', 'CFO', 'L2', 'Finance Director', 'Delegate of ' || s.APPROVER),
+    'Approval pending ' || s.DAYS_PENDING || ' days with ' || s.APPROVER || '; ' || s.ROOT_CAUSE, 'Open');
+
+  SELECT TO_VARCHAR(OBJECT_CONSTRUCT(
+           'escalations', COUNT(*), 'exposure_usd', SUM(AMOUNT_USD),
+           'by_level', OBJECT_CONSTRUCT('L3_CFO', COUNT_IF(ESCALATION_LEVEL = 'L3'),
+                                        'L2_Finance_Director', COUNT_IF(ESCALATION_LEVEL = 'L2'),
+                                        'L1_Delegate', COUNT_IF(ESCALATION_LEVEL = 'L1')),
+           'items', ARRAY_AGG(OBJECT_CONSTRUCT('invoice_id', INVOICE_ID, 'vendor', VENDOR_NAME, 'amount_usd', AMOUNT_USD,
+               'approver', APPROVER, 'days_pending', DAYS_PENDING, 'level', ESCALATION_LEVEL, 'escalate_to', ESCALATE_TO,
+               'reason', ESCALATION_REASON)) WITHIN GROUP (ORDER BY ESCALATION_LEVEL DESC, AMOUNT_USD DESC)))
+    INTO :result
+  FROM CFO_AGENTIC_DM.GOLD.APPROVAL_ESCALATIONS
+  WHERE ESCALATION_DATE = CURRENT_DATE() AND (:target = 'ALL' OR INVOICE_ID = :target);
+  RETURN IFF(PARSE_JSON(result):escalations::NUMBER = 0,
+             'No delayed approvals to escalate for ' || :target || ' (requires open invoice, Pending approval > 7 days'
+             || IFF(:target = 'ALL', ', in HIGH_RISK_QUEUE; run Detector first', '') || ').', result);
 END;
 $$;

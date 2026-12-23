@@ -1,0 +1,15 @@
+[project]
+name = "bootcamp-cfo-use-case"
+requires-python = "~=3.11.0"
+version = "0.0.1"
+description = "Bootcamp CFO use case: AP invoice payment risk"
+dependencies = [
+    "streamlit[snowflake]"
+]
+
+[tool.uv]
+constraint-dependencies = ["numba>=0.56.0"]
+exclude-newer = "7 days"
+
+[tool.uv.exclude-newer-package]
+streamlit = false

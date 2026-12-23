@@ -15,8 +15,34 @@ Finance teams spend significant time:
 ## Agentic AI Workflow
 
 ```text
-Monitor → Detect → Explain → Recommend → Summarize
+Monitor → Detect → Explain → Recommend → Act (Escalate) → Summarize
 ```
+
+## Agents
+
+Six Cortex Agents in `CFO_AGENTIC_DM.AGENTS`: a CFO orchestrator that routes questions to five specialists.
+Each specialist pairs a stored-procedure tool (exact figures) with Cortex Analyst over
+`SEMANTIC.INVOICE_RISK_SV`.
+
+| Agent | Step | What it does | Tool |
+|---|---|---|---|
+| `CFO_ORCHESTRATOR_AGENT` | Route | CFO Copilot behind the Streamlit AI copilot page; routes each question to the right specialist(s) | `agent_router` |
+| `DETECTOR_AGENT` | Monitor + Detect | Builds the high-risk queue (score ≥ 80, due ≤ 3 days, or approval pending > 7 days) | `DETECT_HIGH_RISK_QUEUE()` |
+| `ANALYST_AGENT` | Explain | Rule-by-rule explanation of why an invoice is risky, with exposure | `EXPLAIN_INVOICE(id)` |
+| `ADVISOR_AGENT` | Recommend | Remediation steps per triggered rule (advice only) | `RECOMMEND_ACTIONS(id)` |
+| `ESCALATION_AGENT` | Act | Escalates delayed approvals to delegate (L1), Finance Director (L2) or CFO (L3) | `ESCALATE_APPROVALS(id or 'ALL')` |
+| `SUMMARY_AGENT` | Summarize | Daily CFO briefing: exact KPIs plus AI-written narrative | `GENERATE_CFO_BRIEFING()` |
+
+### Execution order
+
+| Stage | Mode | Agents |
+|---|---|---|
+| 1 | Sequential (first) | Detector – refreshes the queue the others use |
+| 2 | Parallel | Analyst, Advisor, Escalation – independent of each other |
+| 3 | Sequential (last) | Summary – consolidates everything |
+
+The daily task graph (07:00 America/New_York) runs **Detector → Escalation → Summary** in sequence;
+Analyst and Advisor run on demand from the copilot. See `GUIDE.md` sections 7–9 for full details.
 
 ## Solution Components
 
@@ -29,15 +55,19 @@ Monitor → Detect → Explain → Recommend → Summarize
 - AGENT_RISK_OUTPUT.csv
 
 ### Snowflake Components
-- Database: CFO_AGENTIC_DM
-- RAW Schema
-- GOLD Schema
-- AGENTS Schema
-- Invoice Risk View
-- Semantic Model
+- Database: CFO_AGENTIC_DM (medallion architecture)
+- BRONZE Schema – raw CSV data as landed, with load metadata
+- SILVER Schema – cleaned and renamed entities (INVOICE, VENDOR, APPROVAL, PO_MATCH, PAYMENT_SCHEDULE, BASELINE_RISK)
+- GOLD Schema – facts and dimensions (FACT_INVOICE, FACT_INVOICE_RISK, DIM_VENDOR, DIM_APPROVER, DIM_DATE) and agent output tables
+- SEMANTIC Schema – semantic view INVOICE_RISK_SV feeding the Streamlit app, Cortex Analyst and agents
+- AGENTS Schema – tool procedures, Cortex Agents, task graph, Streamlit app
 - Cortex Analyst
-- Cortex Agent
+- Cortex Agents (5 specialists + orchestrator, see **Agents** above)
 - Streamlit App
+
+```text
+CSV ─► BRONZE ─► SILVER ─► GOLD (facts & dims) ─► SEMANTIC ─► Streamlit / Analyst / Agents
+```
 
 ## Key Capabilities
 

@@ -1,4 +1,13 @@
--- 05_agents.sql : 4 specialist Cortex Agents + CFO orchestrator (agent_router)
+-- 06_agents.sql : 5 specialist Cortex Agents + CFO orchestrator (agent_router)
+-- Cortex Analyst tools use the SEMANTIC layer: CFO_AGENTIC_DM.SEMANTIC.INVOICE_RISK_SV
+--
+-- Execution plan (data dependencies):
+--   Stage 1 (sequential, first) : Detector   - rebuilds GOLD.HIGH_RISK_QUEUE
+--   Stage 2 (parallel)          : Analyst, Advisor, Escalation - all read the queue / scored view, none write
+--                                 anything the others read. Analyst & Advisor are read-only; Escalation
+--                                 writes only GOLD.APPROVAL_ESCALATIONS.
+--   Stage 3 (sequential, last)  : Summary    - consolidates outputs of stages 1-2 into the CFO briefing
+--   Standalone questions (single invoice, KPI lookups) can go to any one specialist directly.
 USE ROLE SYSADMIN_CHILD;
 USE SCHEMA CFO_AGENTIC_DM.AGENTS;
 
@@ -53,7 +62,7 @@ tool_resources:
       warehouse: COMPUTE_WH
       query_timeout: 120
   invoice_analyst:
-    semantic_view: CFO_AGENTIC_DM.GOLD.INVOICE_RISK_SV
+    semantic_view: CFO_AGENTIC_DM.SEMANTIC.INVOICE_RISK_SV
     execution_environment:
       type: warehouse
       warehouse: COMPUTE_WH
@@ -111,7 +120,7 @@ tool_resources:
       warehouse: COMPUTE_WH
       query_timeout: 60
   invoice_analyst:
-    semantic_view: CFO_AGENTIC_DM.GOLD.INVOICE_RISK_SV
+    semantic_view: CFO_AGENTIC_DM.SEMANTIC.INVOICE_RISK_SV
     execution_environment:
       type: warehouse
       warehouse: COMPUTE_WH
@@ -169,7 +178,7 @@ tool_resources:
       warehouse: COMPUTE_WH
       query_timeout: 60
   invoice_analyst:
-    semantic_view: CFO_AGENTIC_DM.GOLD.INVOICE_RISK_SV
+    semantic_view: CFO_AGENTIC_DM.SEMANTIC.INVOICE_RISK_SV
     execution_environment:
       type: warehouse
       warehouse: COMPUTE_WH
@@ -224,14 +233,78 @@ tool_resources:
       warehouse: COMPUTE_WH
       query_timeout: 180
   invoice_analyst:
-    semantic_view: CFO_AGENTIC_DM.GOLD.INVOICE_RISK_SV
+    semantic_view: CFO_AGENTIC_DM.SEMANTIC.INVOICE_RISK_SV
     execution_environment:
       type: warehouse
       warehouse: COMPUTE_WH
       query_timeout: 120
 $$;
 
--- Orchestrator: routes across the four specialists (Monitor -> Detect -> Explain -> Recommend -> Summarize)
+-- Specialist 5: Escalation (Act) - escalates delayed approvals; depends on Detector's queue
+CREATE OR REPLACE AGENT CFO_AGENTIC_DM.AGENTS.ESCALATION_AGENT
+  COMMENT = 'Escalation: escalates delayed invoice approvals to delegate, Finance Director or CFO.'
+  PROFILE = '{"display_name": "Escalation Agent"}'
+  FROM SPECIFICATION
+$$
+models:
+  orchestration: claude-sonnet-4-5
+orchestration:
+  budget:
+    seconds: 120
+    tokens: 40000
+instructions:
+  orchestration: >-
+    You are the Escalation Agent for the Office of the CFO. Your job is Act on approval bottlenecks.
+    To escalate one invoice call escalate_approvals with its ID (e.g. INV1002). To escalate all delayed
+    approvals call escalate_approvals with ALL; it uses the Detector's high-risk queue, so if it reports
+    nothing to escalate, say the Detector should be run first. Escalation only applies to open invoices
+    with approval Pending more than 7 days. Tiers: L3 CFO (High risk and over $250K or due/overdue),
+    L2 Finance Director (High risk or due within 3 days), L1 approver's delegate (all others).
+    Use invoice_analyst for questions about existing approval delays by approver, vendor or amount.
+  response: >-
+    Lead with the number of escalations and exposure by tier, then a markdown table (invoice, vendor,
+    amount, approver, days pending, tier, escalate to). Never invent numbers or escalate invoices the tool
+    did not return.
+  sample_questions:
+    - question: "Escalate all delayed approvals."
+    - question: "Escalate the approval for INV1002."
+tools:
+  - tool_spec:
+      type: generic
+      name: escalate_approvals
+      description: >-
+        Escalates delayed approvals (open, Pending > 7 days) and logs them to
+        CFO_AGENTIC_DM.GOLD.APPROVAL_ESCALATIONS. Returns JSON with counts by tier and the escalated items.
+      input_schema:
+        type: object
+        properties:
+          P_INVOICE_ID:
+            type: string
+            description: Invoice identifier (e.g. INV1002), or ALL to escalate every delayed approval in the high-risk queue.
+        required: [P_INVOICE_ID]
+  - tool_spec:
+      type: cortex_analyst_text_to_sql
+      name: invoice_analyst
+      description: >-
+        Invoice payment risk data: invoices, vendors, vendor risk tier, approvers, days pending,
+        PO match status, due in days, risk score, risk level, root cause, exposure.
+tool_resources:
+  escalate_approvals:
+    type: procedure
+    identifier: CFO_AGENTIC_DM.AGENTS.ESCALATE_APPROVALS
+    execution_environment:
+      type: warehouse
+      warehouse: COMPUTE_WH
+      query_timeout: 60
+  invoice_analyst:
+    semantic_view: CFO_AGENTIC_DM.SEMANTIC.INVOICE_RISK_SV
+    execution_environment:
+      type: warehouse
+      warehouse: COMPUTE_WH
+      query_timeout: 120
+$$;
+
+-- Orchestrator: routes across the five specialists (Monitor -> Detect -> Explain/Recommend/Escalate -> Summarize)
 CREATE OR REPLACE AGENT CFO_AGENTIC_DM.AGENTS.CFO_ORCHESTRATOR_AGENT
   COMMENT = 'CFO Copilot: routes invoice payment risk questions to Detector, Analyst, Advisor and Summary agents.'
   PROFILE = '{"display_name": "CFO Invoice Risk Copilot"}'
@@ -251,10 +324,16 @@ instructions:
     do not answer from your own knowledge.
     - Detector: which invoices are at risk, high-risk queue, due soon, escalation candidates.
     - Analyst: why an invoice is risky, root causes, drivers, vendor or approver analysis.
-    - Advisor: what actions to take, remediation, escalation steps.
+    - Advisor: what actions to take, remediation steps (advice only, no changes).
+    - Escalation: actually escalate delayed approvals (one invoice or ALL) to delegate, Finance Director or CFO.
     - Summary: CFO briefing, AP risk summary, total exposure headline.
-    For multi-part questions (e.g. "what should I worry about today and what should we do"),
-    call Detector first, then Analyst and/or Advisor on the top invoices it returns, and finish with a short summary.
+    Execution order for multi-part questions (e.g. "what should I worry about today, what should we do, escalate it"):
+    1. Sequential first: Detector (refreshes the high-risk queue the others depend on).
+    2. Parallel: Analyst, Advisor and Escalation on the invoices Detector returned - they are independent,
+       so call the ones needed together rather than waiting on each other.
+    3. Sequential last: Summary, after all other steps, to consolidate results.
+    Only call Escalation when the user asks to escalate or take action, not for advice-only questions.
+    Single-invoice or KPI questions go straight to the one relevant specialist.
     Rewrite follow-ups as self-contained questions before routing; subagents do not see history.
   response: |
     Concise, CFO-ready. Prioritize high-risk, due-soon, approval delays, PO mismatches, high-value invoices.
@@ -264,6 +343,7 @@ instructions:
     - question: "How much cash is exposed to high-risk invoices?"
     - question: "Why is INV1055 high risk and what should we do?"
     - question: "Generate a CFO AP risk summary."
+    - question: "Escalate all delayed approvals."
 tools:
   - tool_spec:
       type: agent_router
@@ -297,6 +377,15 @@ tool_resources:
         source:
           type: DATA_AGENT
           fqn: CFO_AGENTIC_DM.AGENTS.ADVISOR_AGENT
+          sample_questions: []
+      - name: CFO_AGENTIC_DM.AGENTS.ESCALATION_AGENT
+        display_name: Escalation
+        description: >-
+          Escalates delayed approvals (open invoices pending > 7 days) for one invoice or ALL in the
+          high-risk queue, tiered to approver delegate, Finance Director or CFO, and logs each escalation.
+        source:
+          type: DATA_AGENT
+          fqn: CFO_AGENTIC_DM.AGENTS.ESCALATION_AGENT
           sample_questions: []
       - name: CFO_AGENTIC_DM.AGENTS.SUMMARY_AGENT
         display_name: Summary
