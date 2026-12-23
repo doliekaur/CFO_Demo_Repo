@@ -1,4 +1,5 @@
 streamlit/output/
+bootcamp_cfo_use_case/output/
 .snowflake/
 .streamlit/secrets.toml
 __pycache__/

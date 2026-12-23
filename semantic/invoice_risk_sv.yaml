@@ -12,13 +12,14 @@ custom_instructions: >-
   sum amount for each flag separately (flag_approval_delay, flag_po_mismatch, flag_high_value, flag_due_soon,
   flag_on_hold) and union the results, ordered by invoice count.
   "Due in the next 72 hours" or "due soon" means due_in_days between 0 and 3.
+  Vendor name and vendor risk tier come from the vendors table, joined on vendor_id.
 tables:
   - name: INVOICES
-    description: Vendor invoices requiring review and payment, with computed payment risk.
+    description: Vendor invoices requiring review and payment, with computed payment risk (GOLD fact).
     base_table:
       database: CFO_AGENTIC_DM
       schema: GOLD
-      table: INVOICE_RISK_SCORED_VW
+      table: FACT_INVOICE_RISK
     primary_key:
       columns: [INVOICE_ID]
     dimensions:
@@ -27,16 +28,10 @@ tables:
         data_type: VARCHAR
         description: Unique invoice identifier, e.g. INV1005.
         unique: true
-      - name: VENDOR_NAME
-        expr: VENDOR_NAME
+      - name: VENDOR_ID
+        expr: VENDOR_ID
         data_type: VARCHAR
-        synonyms: [vendor, supplier]
-        description: Vendor that issued the invoice.
-      - name: VENDOR_RISK_TIER
-        expr: VENDOR_RISK_TIER
-        data_type: VARCHAR
-        description: Vendor risk tier from the vendor master (Low, Medium, High).
-        sample_values: [Low, Medium, High]
+        description: Vendor identifier; joins to the vendors table.
       - name: STATUS
         expr: STATUS
         data_type: VARCHAR
@@ -158,6 +153,38 @@ tables:
       - name: PO_MISMATCH_PCT
         expr: 100 * COUNT_IF(MATCH_STATUS = 'Mismatch') / NULLIF(COUNT(INVOICE_ID), 0)
         description: Percentage of invoices with a PO mismatch.
+  - name: VENDORS
+    description: Vendor dimension (GOLD) with vendor risk tier.
+    base_table:
+      database: CFO_AGENTIC_DM
+      schema: GOLD
+      table: DIM_VENDOR
+    primary_key:
+      columns: [VENDOR_ID]
+    dimensions:
+      - name: VENDOR_ID
+        expr: VENDOR_ID
+        data_type: VARCHAR
+        unique: true
+      - name: VENDOR_NAME
+        expr: VENDOR_NAME
+        data_type: VARCHAR
+        synonyms: [vendor, supplier]
+        description: Vendor that issued the invoice.
+      - name: VENDOR_RISK_TIER
+        expr: VENDOR_RISK_TIER
+        data_type: VARCHAR
+        description: Vendor risk tier from the vendor master (Low, Medium, High).
+        sample_values: [Low, Medium, High]
+relationships:
+  - name: INVOICES_TO_VENDORS
+    left_table: INVOICES
+    right_table: VENDORS
+    relationship_columns:
+      - left_column: VENDOR_ID
+        right_column: VENDOR_ID
+    join_type: left_outer
+    relationship_type: many_to_one
 verified_queries:
   - name: high_risk_exposure
     question: How much cash is exposed to high-risk invoices?
@@ -169,16 +196,18 @@ verified_queries:
     question: Which vendors contribute the most payment risk?
     use_as_onboarding_question: true
     sql: |
-      SELECT vendor_name, SUM(amount_usd) AS high_risk_exposure_usd, COUNT(*) AS high_risk_invoices
-      FROM __invoices WHERE is_open AND risk_level = 'High'
-      GROUP BY vendor_name ORDER BY high_risk_exposure_usd DESC
+      SELECT v.vendor_name, SUM(i.amount_usd) AS high_risk_exposure_usd, COUNT(*) AS high_risk_invoices
+      FROM __invoices i LEFT JOIN __vendors v ON i.vendor_id = v.vendor_id
+      WHERE i.is_open AND i.risk_level = 'High'
+      GROUP BY v.vendor_name ORDER BY high_risk_exposure_usd DESC
   - name: escalation
     question: Which invoices need executive escalation?
     use_as_onboarding_question: true
     sql: |
-      SELECT invoice_id, vendor_name, amount_usd, risk_score, root_cause, due_in_days, approver
-      FROM __invoices WHERE is_open AND risk_level = 'High'
-      ORDER BY risk_score DESC, amount_usd DESC
+      SELECT i.invoice_id, v.vendor_name, i.amount_usd, i.risk_score, i.root_cause, i.due_in_days, i.approver
+      FROM __invoices i LEFT JOIN __vendors v ON i.vendor_id = v.vendor_id
+      WHERE i.is_open AND i.risk_level = 'High'
+      ORDER BY i.risk_score DESC, i.amount_usd DESC
   - name: root_causes
     question: What are the top root causes of payment risk?
     sql: |
@@ -196,8 +225,9 @@ verified_queries:
   - name: due_72h
     question: Show invoices due in the next 72 hours.
     sql: |
-      SELECT invoice_id, vendor_name, amount_usd, due_in_days, risk_level, root_cause
-      FROM __invoices WHERE is_open AND due_in_days BETWEEN 0 AND 3 ORDER BY due_in_days, amount_usd DESC
+      SELECT i.invoice_id, v.vendor_name, i.amount_usd, i.due_in_days, i.risk_level, i.root_cause
+      FROM __invoices i LEFT JOIN __vendors v ON i.vendor_id = v.vendor_id
+      WHERE i.is_open AND i.due_in_days BETWEEN 0 AND 3 ORDER BY i.due_in_days, i.amount_usd DESC
   - name: approver_delays
     question: Which approvers have the most approval delays?
     sql: |

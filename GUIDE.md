@@ -14,7 +14,7 @@ Build an Agentic AI solution for the Office of the CFO that:
 
 Agentic Flow:
 
-Monitor → Detect → Explain → Recommend → Summarize
+Monitor → Detect → Explain → Recommend → Act (Escalate) → Summarize
 
 ---
 
@@ -24,22 +24,20 @@ Monitor → Detect → Explain → Recommend → Summarize
 CSV Files
     |
     ▼
-Snowflake Tables
-    |
-    ▼
-Business View
-    |
-    ▼
-Semantic Model
-    |
-    ▼
-Cortex Analyst
-    |
-    ▼
-Invoice Risk Agent
-    |
-    ▼
-CFO Copilot Interface
+BRONZE (raw tables)  ─►  SILVER (clean/rename)  ─►  GOLD (facts & dimensions)
+                                                         |
+                                                         ▼
+                                          SEMANTIC.INVOICE_RISK_SV (Cortex Analyst)
+                                                         |
+                     Stored-procedure tools ─────────────┤
+                                                         ▼
+        Detector · Analyst · Advisor · Escalation · Summary  (specialist agents)
+                                                         |
+                                                         ▼
+                          CFO_ORCHESTRATOR_AGENT (agent_router)
+                                                         |
+                                                         ▼
+                       Streamlit CFO App (AI copilot page) + daily task graph
 ```
 
 ---
@@ -130,122 +128,160 @@ Suggested remediation activity.
 
 ---
 
-## 7. Create Cortex Agent
+## 7. Cortex Agents (`sql/06_agents.sql`)
 
-### Agent Name
+The solution uses **6 Cortex Agents** in `CFO_AGENTIC_DM.AGENTS`: five specialists and one orchestrator.
+All run on `claude-sonnet-4-5` with warehouse `COMPUTE_WH`. Every specialist has two tools: its own
+stored procedure (exact, deterministic figures) and `invoice_analyst`, a Cortex Analyst tool over
+`CFO_AGENTIC_DM.SEMANTIC.INVOICE_RISK_SV` for ad-hoc lists, counts and exposure.
 
-```text
-Invoice Payment Risk Agent
-```
+| Agent | Display name | Workflow step | Procedure tool | Writes to |
+|---|---|---|---|---|
+| `CFO_ORCHESTRATOR_AGENT` | CFO Invoice Risk Copilot | Routing | `agent_router` over the 5 specialists | - |
+| `DETECTOR_AGENT` | Detector Agent | Monitor + Detect | `DETECT_HIGH_RISK_QUEUE()` | `GOLD.HIGH_RISK_QUEUE` |
+| `ANALYST_AGENT` | Analyst Agent | Explain | `EXPLAIN_INVOICE(P_INVOICE_ID)` | read-only |
+| `ADVISOR_AGENT` | Advisor Agent | Recommend | `RECOMMEND_ACTIONS(P_INVOICE_ID)` | read-only |
+| `ESCALATION_AGENT` | Escalation Agent | Act | `ESCALATE_APPROVALS(P_INVOICE_ID or 'ALL')` | `GOLD.APPROVAL_ESCALATIONS` |
+| `SUMMARY_AGENT` | Summary Agent | Summarize | `GENERATE_CFO_BRIEFING()` | `GOLD.CFO_DAILY_BRIEFING` |
 
-### System Prompt
+### Orchestrator: CFO Invoice Risk Copilot
 
-```text
-You are an Invoice Payment Risk and Exception Management Agent supporting the Office of the CFO.
+Used by the Streamlit **AI copilot** page via `SNOWFLAKE.CORTEX.DATA_AGENT_RUN`. It never answers from its
+own knowledge; it routes every question to a specialist:
 
-Responsibilities:
-1. Monitor invoice risk.
-2. Identify exceptions.
-3. Explain root causes.
-4. Quantify exposure.
-5. Recommend actions.
-6. Generate executive summaries.
+- **Detector** – which invoices are at risk, high-risk queue, due soon, escalation candidates
+- **Analyst** – why an invoice is risky, root causes, vendor or approver analysis
+- **Advisor** – what actions to take (advice only, no changes)
+- **Escalation** – actually escalate delayed approvals; only when the user asks to escalate or act
+- **Summary** – CFO briefing, AP risk summary, exposure headline
 
-Prioritize:
-- High-risk invoices
-- Due-soon invoices
-- Approval delays
-- PO mismatches
-- High-value invoices
-
-Provide concise CFO-ready responses.
-```
-
----
-
-## 8. Agent Tools
-
-### Tool 1: Invoice Lookup
-
-```sql
-SELECT *
-FROM GOLD.INVOICE_RISK_VW;
-```
-
-### Tool 2: Exposure Analysis
-
-```sql
-SELECT
-RISK_LEVEL,
-SUM(AMOUNT_USD) AS EXPOSURE
-FROM GOLD.INVOICE_RISK_VW
-GROUP BY 1;
-```
-
-### Tool 3: Root Cause Analysis
-
-```sql
-SELECT
-ROOT_CAUSE,
-COUNT(*) AS TOTAL
-FROM GOLD.INVOICE_RISK_VW
-GROUP BY 1;
-```
+Follow-up questions are rewritten as self-contained questions before routing, because specialists do not
+see chat history. Budget: 600 seconds / 100,000 tokens (specialists: 120 seconds / 40,000 tokens).
 
 ---
 
-## 9. Agentic Workflow
+## 8. Specialist Agents and Tools
 
-### Detector Agent
+### Detector Agent (Monitor + Detect)
 
-Rules:
+Rebuilds the high-risk queue from `GOLD.INVOICE_RISK_SCORED_VW`. An open invoice enters the queue when:
 
-- Risk Score > 80
-- Due In Days <= 3
+- Risk Score >= 80, OR
+- Due In Days <= 3, OR
 - Days Pending > 7
 
-Output:
+Returns JSON: queue size, queue exposure, High-risk count and the top 25 invoices with detection reasons.
+Sample questions: *"Which invoices are at highest risk?"*, *"Show invoices due in the next 72 hours."*
 
-High Risk Queue
+### Analyst Agent (Explain)
 
-### Analyst Agent
-
-Explain why invoices are risky.
-
-Example:
+Explains one invoice's risk rule by rule, with the points each rule adds and exact figures. Example
+(live output):
 
 ```text
-Invoice INV1005 is high risk because:
-- Approval delayed 15 days
-- PO mismatch
-- Due today
-Exposure: $325,000
+Invoice INV1019 (ServiceNow, vendor tier High) is High risk (score 120, status On Hold) because:
+- Approval delayed 10 days (approver Sarah Lee) [+30]
+- High value invoice over $250,000 [+20]
+- PO mismatch: invoice $349,281 vs PO PO5019 $325,655 (variance $23,626) [+40]
+- Invoice is On Hold [+30]
+Exposure: $349,281
 ```
 
-### Advisor Agent
+Also answers root-cause, vendor and approver analysis through Cortex Analyst.
 
-Generate remediation actions.
+### Advisor Agent (Recommend)
 
-Examples:
+Returns remediation steps for each triggered rule (advice only, changes nothing):
 
-- Escalate approval
-- Resolve PO mismatch
-- Finance director review
+| Trigger | Recommended action |
+|---|---|
+| High risk | Escalate to Finance Director today |
+| Approval delay | Chase approver; reassign to delegate if no response in 24h |
+| PO mismatch | Confirm variance with procurement and vendor; request credit note or PO amendment |
+| Due soon | Confirm payment run or negotiate extension |
+| High value | Finance Director review before release |
+| On Hold | Identify hold reason with AP; set release-or-reject date |
 
-### Summary Agent
+### Escalation Agent (Act)
 
-Daily CFO briefing.
+Escalates delayed approvals (open invoice, approval Pending > 7 days) for one invoice, or for `ALL`
+delayed approvals in the Detector's high-risk queue. Idempotent per invoice per day.
 
-Example:
+| Tier | Condition | Escalate to |
+|---|---|---|
+| L3 | High risk AND (amount > $250K OR due/overdue) | CFO |
+| L2 | High risk OR due within 3 days | Finance Director |
+| L1 | All other delayed approvals | Approver's delegate |
+
+### Summary Agent (Summarize)
+
+Builds the daily CFO briefing. KPIs are computed exactly in SQL (high-risk count and exposure, open
+exposure, due within 3 days, approval bottlenecks, top drivers, top 5 invoices); only the narrative is
+written by `AI_COMPLETE`, which is told not to invent numbers. Each run is stored in `GOLD.CFO_DAILY_BRIEFING`.
+
+---
+
+## 9. Agent Execution: Sequential vs Parallel
+
+### Agent flow
+
+Same flow as the **Agent flow** tab on the CFO overview page of the Streamlit app.
+
+```mermaid
+flowchart LR
+    Q([CFO question]) --> O[Orchestrator<br/>CFO copilot]
+    O --> D[1. Detector<br/>Monitor + Detect]
+    D --> A[2. Analyst<br/>Explain]
+    D --> V[2. Advisor<br/>Recommend]
+    D --> E[2. Escalation<br/>Act]
+    A --> S[3. Summary<br/>Summarize]
+    V --> S
+    E --> S
+```
+
+Plain-text version:
 
 ```text
-High Risk Invoices: 12
-Total Exposure: $2.8M
-Top Drivers:
-1. Approval Delays
-2. PO Mismatches
-3. High-Value Invoices
+                                         ┌─► 2. Analyst    (Explain)   ─┐
+CFO question ─► Orchestrator ─► 1. Detector ─┼─► 2. Advisor    (Recommend) ─┼─► 3. Summary (Summarize)
+               (CFO copilot)  (Monitor+Detect)└─► 2. Escalation (Act)       ─┘
+                                 sequential          parallel                   sequential
 ```
+
+Stage 1 runs first (sequential) · Stage 2 agents run in parallel · Stage 3 runs last (sequential).
+
+| Specialist | Handles | Stage |
+|---|---|---|
+| Detector | Which invoices are at risk, high-risk queue, due soon | 1 · sequential first |
+| Analyst | Why an invoice is risky, root causes | 2 · parallel |
+| Advisor | What actions to take (advice only) | 2 · parallel |
+| Escalation | Escalate delayed approvals (on request) | 2 · parallel |
+| Summary | CFO briefing and exposure headline | 3 · sequential last |
+
+### Dependency design
+
+| Stage | Mode | Agents | Reason |
+|---|---|---|---|
+| 1 | Sequential, first | Detector | Rebuilds `HIGH_RISK_QUEUE`, which the others depend on |
+| 2 | Parallel | Analyst, Advisor, Escalation | Independent: none writes anything the others read |
+| 3 | Sequential, last | Summary | Consolidates the results of stages 1–2 |
+
+### In the AI copilot (orchestrator)
+
+For multi-part questions (e.g. *"What should I worry about today, what should we do, escalate it"*) the
+orchestrator is instructed to call Detector first, then the needed Analyst / Advisor / Escalation agents
+together, then Summary last. Single-invoice or KPI questions go straight to one specialist. The app's
+**"Agents used"** expander shows which specialists actually handled each answer.
+
+### Daily scheduled pipeline (`sql/07_operations.sql`, 07:00 America/New_York)
+
+```text
+DAILY_CFO_RISK_BRIEFING (Detector) ─► DAILY_APPROVAL_ESCALATION (Escalation) ─► DAILY_CFO_SUMMARY (Summary)
+```
+
+Deployed and running (all three tasks `started`). The scheduled graph is fully sequential: Escalation is the only task in the parallel stage.
+Analyst and Advisor are read-only and on-demand, so they are not scheduled. To add parallel work, create
+another child task `AFTER DAILY_CFO_RISK_BRIEFING` and add it to `DAILY_CFO_SUMMARY`'s `AFTER` list.
 
 ---
 
